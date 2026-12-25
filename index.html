@@ -11,12 +11,21 @@ m.setDate(1)
 const el=id=>document.getElementById(id),esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),rp=x=>'Rp '+Number(x).toLocaleString('id-ID'),date=x=>x?new Date(x+'T12:00').toLocaleDateString('id-ID',{day:'numeric',month:'long',year:'numeric'}):'',iso=x=>[x.getFullYear(),String(x.getMonth()+1).padStart(2,'0'),String(x.getDate()).padStart(2,'0')].join('-'),sum=(a,i)=>a.reduce((s,r)=>s+Number(r[i]),0)
 let db
 async function start(){
-let url='',key=''
-if(!url){el('status').textContent='';app.innerHTML='<article><h2>Wedding Plan</h2><p>Ruang privat sedang disiapkan. Login belum aktif.</p></article>';return}
-db=supabase.createClient(url,key,{auth:{persistSession:false}})
+const url='https://dqfvjjecfqekuynrmobi.supabase.co',key='sb_publishable_Y0h76d6r171RyL9DgCTw6g_D4vu61BK'
 el('status').textContent='Akses pribadi'
-app.innerHTML='<article><h2>Masuk ke Wedding Plan</h2><form id=login><label>Email<input type=email required></label><label>Kata sandi<input type=password required></label><button class=primary>Masuk</button></form></article>'
-el('login').onsubmit=async e=>{e.preventDefault();let [email,password]=e.target.elements;let {error}=await db.auth.signInWithPassword({email:email.value,password:password.value});if(error)return alert('Login gagal');await sync()}
+if(!window.supabase){app.textContent='Koneksi gagal. Muat ulang halaman.';return}
+db=supabase.createClient(url,key,{auth:{storage:sessionStorage,storageKey:'wedding-plan-session'}})
+app.innerHTML='<article style="max-width:440px;margin:6vh auto"><h2>Masuk ke Wedding Plan</h2><p>Pertama kali di sini? Buat akun dengan email yang diizinkan, lalu buka tautan konfirmasi di email.</p><form id=login><label>Email<input type=email autocomplete=username required></label><label>Kata sandi<input type=password autocomplete=current-password minlength=8 required placeholder="Minimal 8 karakter"></label><div class=row><button class=primary>Masuk</button><button value=new>Buat akun</button></div><p role=status id=msg></p></form></article>'
+el('login').onsubmit=async e=>{e.preventDefault();let [email,password]=e.target.elements,signup=e.submitter?.value==='new',msg=el('msg')
+if(busy)return
+busy=true;msg.textContent='Memeriksa akun…'
+try{let creds={email:email.value.trim(),password:password.value}
+let {data,error}=signup?await db.auth.signUp(creds):await db.auth.signInWithPassword(creds)
+if(error){msg.textContent=error.status===429?'Terlalu banyak percobaan. Coba lagi nanti.':signup?'Pendaftaran gagal. Periksa email dan sandi atau coba masuk.':'Periksa email dan kata sandi. Pastikan email sudah dikonfirmasi.';return}
+if(!data.session){msg.textContent='Cek kotak masuk dan spam untuk konfirmasi. Jika sudah punya akun, pilih Masuk.';return}
+busy=false;await sync()
+}catch{msg.textContent='Periksa koneksi dan coba lagi.'}finally{busy=false}}
+if((await db.auth.getSession()).data.session)await sync()
 }
 async function sync(next){
 if(busy)return
@@ -26,8 +35,9 @@ let table=db.from('wedding_plan')
 let {data:x,error}=await (next?table.update({data:next,rev:rev+1}).eq('id',1).eq('rev',rev).select('data,rev'):table.select('data,rev').eq('id',1)).single()
 if(error||!x)throw Error()
 rev=x.rev;if(x.data)d=x.data
-box.close();render();el('status').innerHTML='Tersinkron · <button onclick="sync()">Perbarui</button> <button onclick="db.auth.signOut().finally(()=>location.reload())">Keluar</button>'
-}catch{alert('Gagal mengakses data. Periksa akses dan koneksi. Jika ada perubahan dari pasangan, tekan Perbarui sebelum mencoba lagi.');if(menu.innerHTML)render()}finally{busy=false}}
+box.close();render();el('status').innerHTML='Tersinkron · <button onclick="sync()">Perbarui</button> <button onclick="logout()">Keluar</button>'
+}catch{if(el('msg')){el('msg').textContent='Data tidak dapat dibuka. Pastikan email diizinkan dan koneksi aktif.';await db.auth.signOut({scope:'local'});return}alert('Gagal mengakses data. Periksa akses dan koneksi. Jika ada perubahan dari pasangan, tekan Perbarui sebelum mencoba lagi.');if(menu.innerHTML)render()}finally{busy=false}}
+async function logout(){await db.auth.signOut({scope:'local'});location.reload()}
 function go(i){t=i;q='';render()}
 function edit(k,i=-1,day=''){
 let a=d[k][i]||[];if(!k)a=d[0]
