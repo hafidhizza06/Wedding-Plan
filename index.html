@@ -1,0 +1,63 @@
+<!doctype html><html lang=id><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Wedding Plan · Rencana Pernikahan</title>
+<style>
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:#f3f7fd;color:#173967;font:15px/1.5 system-ui}header,nav,.row{display:flex;align-items:center;gap:14px}header,.row{justify-content:space-between}header,main{width:min(1120px,92%);margin:auto}header{padding:24px 0}strong,h1,h2{font:normal 28px Georgia}strong{white-space:nowrap}nav{overflow:auto;gap:3px}button,input,select{font:inherit;color:inherit;border:1px solid #d6e3f5;border-radius:11px;padding:10px 15px;background:white}button{cursor:pointer;font-weight:550;font-size:14px}nav button{background:none;border:none}button:hover,.active{background:#dceafd}.primary{background:#215da8;color:white;border:none}.primary:hover{background:#18477f}article,dialog{background:white;border:1px solid #dde8f7;border-radius:20px;padding:24px;min-width:0}section{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:18px 0}.hero{background:linear-gradient(110deg,#102f60,#326fb8);color:white;padding:38px;position:relative;overflow:hidden}.hero svg{position:absolute;right:0;bottom:0;height:100%;max-width:55%}.hero div{position:relative}small{color:#597596;font-size:13px}.hero small{color:#d4e6ff;letter-spacing:3px}h1{font-size:clamp(32px,5vw,56px);margin:14px 0}h2{margin:0;font-size:24px}p{margin:8px 0 20px}.stat{font:30px Georgia;margin:10px 0;overflow-wrap:anywhere}progress{width:100%;height:9px;accent-color:#346fc0;display:block;margin:14px 0}.line{border-top:1px solid #e5edf9;padding:14px 0;overflow-wrap:anywhere}.line div{flex:1;min-width:0}input[type=checkbox]{width:19px;height:19px;accent-color:#215da8}dialog{width:min(450px,95%);color:inherit}dialog::backdrop{background:#102b5266}label{display:block;margin:14px 0}label>*{display:block;width:100%;margin-top:4px}main{padding-bottom:55px}.days{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center;margin:18px 0}.days button{padding:10px 0}.split{grid-template-columns:1.4fr 1fr}#status{text-align:right;margin:0 0 10px;display:block}article>.row:first-child{margin-bottom:15px}
+@media(max-width:850px){header{display:block;padding:15px 0}nav{margin-top:12px}section,.split{grid-template-columns:1fr;gap:10px}article,.hero{padding:19px}.hero svg{opacity:.4}.row{gap:7px}button{padding:9px 11px}.stat{font-size:24px}}
+</style>
+<header><strong>⚭ Wedding Plan</strong><nav id=menu></nav></header><main><small id=status>Memuat data…</small><div id=app></div></main><dialog id=box><form id=form></form></dialog>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script><script>
+const names=['Ringkasan','Persiapan','Kalender','Anggaran','Vendor','Tamu'],fields=[['Nama pasangan','Tanggal pernikahan','Batas anggaran (Rp)'],['Tugas','Tenggat','Catatan'],['Agenda','Tanggal','Lokasi / catatan'],['Pengeluaran','Biaya (Rp)','Sudah dibayar (Rp)','Vendor / catatan'],['Nama vendor','Kategori','Kontak','Status','Catatan'],['Nama tamu','Jumlah orang','Konfirmasi','Kelompok / kontak']]
+let d=[['','',0],['Tentukan tanggal dan lokasi','Susun anggaran bersama','Buat daftar tamu awal','Survei tempat acara','Pilih katering','Pesan dokumentasi','Siapkan dokumen pernikahan','Kirim undangan','Finalisasi susunan acara'].map(x=>[x,'','',false]),[],[],[],[]],rev=0,t=0,busy=false,m=new Date(),q=''
+m.setDate(1)
+const el=id=>document.getElementById(id),esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),rp=x=>'Rp '+Number(x).toLocaleString('id-ID'),date=x=>x?new Date(x+'T12:00').toLocaleDateString('id-ID',{day:'numeric',month:'long',year:'numeric'}):'',iso=x=>[x.getFullYear(),String(x.getMonth()+1).padStart(2,'0'),String(x.getDate()).padStart(2,'0')].join('-'),sum=(a,i)=>a.reduce((s,r)=>s+Number(r[i]),0)
+let db
+async function start(){
+let url='',key=''
+if(!url){el('status').textContent='';app.innerHTML='<article><h2>Wedding Plan</h2><p>Ruang privat sedang disiapkan. Login belum aktif.</p></article>';return}
+db=supabase.createClient(url,key,{auth:{persistSession:false}})
+el('status').textContent='Akses pribadi'
+app.innerHTML='<article><h2>Masuk ke Wedding Plan</h2><form id=login><label>Email<input type=email required></label><label>Kata sandi<input type=password required></label><button class=primary>Masuk</button></form></article>'
+el('login').onsubmit=async e=>{e.preventDefault();let [email,password]=e.target.elements;let {error}=await db.auth.signInWithPassword({email:email.value,password:password.value});if(error)return alert('Login gagal');await sync()}
+}
+async function sync(next){
+if(busy)return
+busy=true
+try{
+let table=db.from('wedding_plan')
+let {data:x,error}=await (next?table.update({data:next,rev:rev+1}).eq('id',1).eq('rev',rev).select('data,rev'):table.select('data,rev').eq('id',1)).single()
+if(error||!x)throw Error()
+rev=x.rev;if(x.data)d=x.data
+box.close();render();el('status').innerHTML='Tersinkron · <button onclick="sync()">Perbarui</button> <button onclick="db.auth.signOut().finally(()=>location.reload())">Keluar</button>'
+}catch{alert('Gagal mengakses data. Periksa akses dan koneksi. Jika ada perubahan dari pasangan, tekan Perbarui sebelum mencoba lagi.');if(menu.innerHTML)render()}finally{busy=false}}
+function go(i){t=i;q='';render()}
+function edit(k,i=-1,day=''){
+let a=d[k][i]||[];if(!k)a=d[0]
+form.innerHTML='<div class=row><h2>'+(k?names[k]:'Detail pernikahan')+'</h2><button type=button onclick="box.close()">✕</button></div>'+fields[k].map((f,j)=>{
+let v=a[j]??(j===1?day|| (k===5?1:''):'')
+let opts=f==='Status'?['Survei','Negosiasi','Dipesan','Selesai']:f==='Konfirmasi'?['Belum menjawab','Hadir','Tidak hadir']:null
+let type=/Tanggal|Tenggat/.test(f)?'date':/Rp|Jumlah/.test(f)?'number':'text'
+return '<label>'+f+(opts?'<select>'+opts.map(o=>'<option '+(o===v?'selected':'')+'>'+o+'</option>').join('')+'</select>':'<input type='+type+' min="'+(type==='number'?(k===5?1:0):'')+'" value="'+esc(v)+'" '+(!j||type==='number'&&j===1||k===2&&j===1?'required':'')+'>')+'</label>'}).join('')+'<div class=row><button class=primary>Simpan</button>'+(i>=0?'<button type=button id=remove>Hapus</button>':'')+'</div>'
+if(i>=0)el('remove').onclick=()=>{if(confirm('Hapus entri ini?')){let n=structuredClone(d);n[k].splice(i,1);sync(n)}}
+form.onsubmit=e=>{e.preventDefault();let n=structuredClone(d),r=Array.from(form.querySelectorAll('input,select'),z=>z.type==='number'?Number(z.value):z.value.trim());if(!r[0])return;if(k===1)r.push(!!a[3]);if(!k)n[0]=r;else n[k][i<0?n[k].length:i]=r;sync(n)}
+box.showModal()}
+function toggle(i){let n=structuredClone(d);n[1][i][3]=!n[1][i][3];sync(n)}
+function line(k,i){
+let a=d[k][i],sub=k<3?[date(a[1]),a[2]]:k===3?[rp(a[1]),'Dibayar '+rp(a[2]),a[3]]:k===5?[a[1]+' orang',...a.slice(2)]:a.slice(1)
+return '<div class="row line">'+(k===1?'<input aria-label="Selesai" type=checkbox onchange="toggle('+i+')" '+(a[3]?'checked':'')+'>':'')+'<div><b style="text-decoration:'+(k===1&&a[3]?'line-through':'none')+'">'+esc(a[0])+'</b><br><small>'+esc(sub.filter(Boolean).join(' · '))+'</small></div><button onclick="edit('+k+','+i+')">Edit</button></div>'}
+function render(){
+menu.innerHTML=names.map((x,i)=>'<button class="'+(i===t?'active':'')+'" onclick="go('+i+')">'+x+'</button>').join('')
+let [name,w,b]=d[0],days=Math.round((Date.parse(w)-Date.parse(iso(new Date())))/86400000),done=d[1].filter(a=>a[3]).length,total=sum(d[3],1),paid=sum(d[3],2),guests=sum(d[5],1),yes=sum(d[5].filter(a=>a[2]==='Hadir'),1)
+let events=[1,2].flatMap(k=>d[k].map((a,i)=>[a[1],k,i]).filter(([x,,i])=>x&&(k!==1||!d[k][i][3])));if(w)events.push([w,0,-1]);events.sort((a,b)=>a[0].localeCompare(b[0]))
+let event=([x,k,i])=>k?line(k,i):'<div class="row line">Hari pernikahan · '+date(x)+'<button onclick="edit(0)">Edit</button></div>'
+let card=(l,v,s,p)=>'<article><small>'+l+'</small><div class=stat>'+v+'</div>'+(p!=null?'<progress max=100 value='+Math.min(100,p)+'></progress>':'')+s+'</article>'
+let stats='<section>'+card('Persiapan',done+' / '+d[1].length,'Tugas selesai',100*done/(d[1].length||1))+card('Total biaya',rp(total),b?'Batas '+rp(b):'Anggaran belum diatur',100*total/(b||Infinity))+card('Jumlah tamu',guests+' orang',yes+' konfirmasi hadir',100*yes/(guests||1))+'</section>'
+let title=(k,l='Tambah')=>'<div class=row><h2>'+names[k]+'</h2><button class=primary onclick="edit('+k+')">＋ '+l+'</button></div>'
+let html=''
+if(!t)html='<article class=hero><svg viewBox="0 0 480 260" fill="none" stroke="#badcff"><g opacity=".45">'+Array.from({length:12},(_,i)=>'<path d="M'+(65+i*6)+' 300V160a'+(172-i*6)+' '+(145-i*6)+' 0 0 1 '+(344-i*12)+' 0V300"/>').join('')+'</g><g stroke-width="3"><circle cx="208" cy="149" r="52"/><circle cx="268" cy="149" r="52"/><path d="M208 97l-18-19 9-9h18l9 9zM190 78h36M199 69l9 28 9-28"/></g><path fill="white" d="M323 76l3 12 12 3-12 3-3 12-3-12-12-3 12-3z"/></svg><div><small>RENCANA PERNIKAHAN</small><h1>'+esc(name||'Menuju hari bahagia')+'</h1><p>'+(w?date(w)+' · '+(days>0?days+' hari lagi':days===0?'Hari ini':'Sudah berlalu'):'Mulai dengan nama kalian dan tanggal pernikahan.')+'</p><button onclick="edit(0)">Atur pernikahan</button></div></article>'+stats+'<section class=split><article>'+title(1,'Tugas')+d[1].map((a,i)=>a[3]?'':line(1,i)).filter(Boolean).slice(0,4).join('')+'<button onclick="go(1)">Semua tugas →</button></article><article>'+title(2,'Agenda')+(events.slice(0,4).map(event).join('')||'<p>Belum ada agenda. Tambahkan jadwal survei atau pertemuan vendor.</p>')+'</article></section>'
+else if(t===2){
+let first=iso(m).slice(0,7),list=events.filter(a=>a[0].startsWith(first))
+html='<section class=split><article><div class=row><button onclick="m.setMonth(m.getMonth()-1);render()">‹</button><h2>'+m.toLocaleDateString('id-ID',{month:'long',year:'numeric'})+'</h2><button onclick="m.setMonth(m.getMonth()+1);render()">›</button></div><div class=days>'+['Sen','Sel','Rab','Kam','Jum','Sab','Min'].map(x=>'<small>'+x+'</small>').join('')+'<span></span>'.repeat((m.getDay()+6)%7)+Array.from({length:new Date(m.getFullYear(),m.getMonth()+1,0).getDate()},(_,i)=>{let x=first+'-'+String(i+1).padStart(2,'0');return '<button class="'+(list.some(a=>a[0]===x)?'primary':x===iso(new Date())?'active':'')+'" onclick="edit(2,-1,&quot;'+x+'&quot;)">'+(i+1)+'</button>'}).join('')+'</div><small>Pilih tanggal untuk menambah agenda. Biru tua menandai jadwal.</small></article><article>'+title(2,'Agenda')+(list.map(event).join('')||'Belum ada agenda bulan ini.')+'</article></section>'}
+else html=(t===3?'<button onclick="edit(0)">Atur batas anggaran</button><section>'+card('Total biaya',rp(total),b?'Sisa anggaran '+rp(b-total):'Belum ada batas')+card('Dibayar',rp(paid),'')+card('Sisa tagihan',rp(total-paid),'')+'</section>':t===5?'<p>'+guests+' orang · '+yes+' hadir</p>':t===1?'<p>'+done+' dari '+d[1].length+' tugas selesai</p>':'')+'<article>'+title(t)+(t===5?'<input placeholder="Cari tamu" oninput="filterRows(this.value)">':'')+(d[t].map((_,i)=>line(t,i)).join('')||'Belum ada data. Pilih Tambah untuk memulai.')+'</article>'
+app.innerHTML=html}
+function filterRows(v){document.querySelectorAll('.line').forEach(x=>x.hidden=false||!x.textContent.toLowerCase().includes(v.toLowerCase()))}
+start()
+</script></html>
