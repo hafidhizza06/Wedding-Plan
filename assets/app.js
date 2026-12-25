@@ -2,7 +2,7 @@
 /* Bentuk data (kolom JSONB `data`, berdasarkan posisi). Kolom lama tidak pernah dipindah;
    kolom baru selalu di akhir baris supaya data lama tetap terbaca.
    0 pernikahan [nama, tanggal, batas]
-   1 tugas      [nama, tenggat, catatan, selesai | kategori, prioritas, penanggung jawab, pilihan [[label, tautan, foto]], kelompok]
+   1 tugas      [nama, tenggat, catatan, selesai | kategori, prioritas, penanggung jawab, lampiran [[nama, tautan, berkas, ukuran]], kelompok, isi [[teks, selesai]]]
    2 agenda     [nama, tanggal, lokasi | jam, jenis]
    3 biaya      [nama, biaya, dibayar, catatan | kategori, jatuh tempo, cara bayar]
    4 vendor     [nama, kategori, kontak, status, catatan | harga, dibayar, whatsapp]
@@ -48,7 +48,8 @@ const taskCat = r => r[4] || guess(r[0])
 const costCat = r => r[4] || guess(r[0], r[3])
 const guestCat = r => r[4] || GROUPS.find(g => g.toLowerCase() === String(r[3] || '').toLowerCase()) || 'Lainnya'
 const picks = r => Array.isArray(r[7]) ? r[7].filter(Array.isArray) : []
-const safeUrl = u => /^https:\/\/[^\s"'<>]+$/i.test(u || '') ? u : ''
+const safeUrl = u => /^https?:\/\/[^\s"'<>]+$/i.test(u || '') ? u : ''
+const subs = r => Array.isArray(r[9]) ? r[9].filter(Array.isArray) : []
 const people = () => String(d[0]?.[0] || '').split(/\s*(?:&|\+|\bdan\b|\band\b)\s*/i).filter(Boolean).slice(0, 2)
 const nameOf = id => ex().orang?.[id] || ''
 const me = () => nameOf(uid)
@@ -223,8 +224,9 @@ const timeline = a => `<ul class="tl">${a.map(e => `<li><div class="d"><b>${+e.d
 /* Foto barang di assets/p terenkripsi (AES-GCM). Kuncinya ada di data, jadi hanya terbuka setelah masuk. */
 const pics = new Map()
 function pic(ref) {
-  if (!/^[0-9a-f]{8}$/.test(ref || '')) return Promise.resolve('')
+  if (!isPic(ref)) return Promise.resolve('')
   if (!pics.has(ref)) pics.set(ref, (async () => {
+    if (stored(ref)) { const { data, error } = await store().download(ref); if (error) throw error; return URL.createObjectURL(data) }
     const raw = Uint8Array.from((ex().kunci || '').match(/../g) || [], h => parseInt(h, 16)), res = await fetch(`assets/p/${ref}.bin`)
     if (!res.ok) throw Error('foto')
     const b = await res.arrayBuffer(), key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt'])
@@ -233,17 +235,43 @@ function pic(ref) {
   })().catch(() => { pics.delete(ref); return '' }))
   return pics.get(ref)
 }
+/* Berkas unggahan: bucket privat `lampiran`, hanya untuk akun yang diizinkan. */
+const MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', heic: 'image/heic', heif: 'image/heif', pdf: 'application/pdf', txt: 'text/plain', csv: 'text/csv', zip: 'application/zip', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }
+const MAXFILE = 10485760, store = () => db.storage.from('lampiran'), stored = ref => /^[0-9a-f-]{36}\.[a-z]{3,4}$/.test(ref || '')
+const extOf = n => (/\.([a-z0-9]+)$/i.exec(n || '') || ['', ''])[1].toLowerCase()
+const isPic = ref => /^[0-9a-f]{8}$/.test(ref || '') || stored(ref) && /^(jpg|jpeg|png|webp|gif)$/.test(extOf(ref))
+const sizeText = b => num(b) >= 1048576 ? (b / 1048576).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + ' MB' : num(b) ? Math.max(1, Math.round(b / 1024)) + ' KB' : ''
+async function shrink(file) {
+  if (!/^(jpg|jpeg|png|webp|heic|heif)$/.test(extOf(file.name)) && !/^image\/(jpeg|png|webp|hei[cf])$/.test(file.type)) return file
+  try {
+    const b = await createImageBitmap(file), s = Math.min(1, 1600 / Math.max(b.width, b.height)), c = document.createElement('canvas'); c.width = Math.round(b.width * s); c.height = Math.round(b.height * s)
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(b, 0, 0, c.width, c.height)
+    const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', .84)); return blob ? new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }) : file
+  } catch { return file }
+}
+async function upload(file) {
+  const e = extOf(file.name), ref = crypto.randomUUID() + '.' + e, { error } = await store().upload(ref, new File([file], ref, { type: MIME[e] }), { contentType: MIME[e] })
+  if (error) throw error
+  return ref
+}
+/* Hapus berkas yang tidak lagi dipakai tugas mana pun. Gagal menghapus tidak mengganggu data. */
+async function sweep(refs) { const used = new Set(list(1).flatMap(r => picks(r).map(z => z[2]))), a = refs.filter(r => stored(r) && !used.has(r)); if (a.length) try { await store().remove(a) } catch {} }
+async function getFile(e) {
+  const o = picks(list(1)[+e.dataset.i])[+e.dataset.v]; e.disabled = true
+  try { const { data, error } = await store().download(o[2]); if (error) throw error; const a = document.createElement('a'), u = URL.createObjectURL(data), x = extOf(o[2]); a.href = u; a.download = extOf(o[0]) === x ? o[0] : o[0] + '.' + x; a.click(); setTimeout(() => URL.revokeObjectURL(u), 10000) } catch { say('File belum bisa dibuka. Periksa koneksi, lalu coba lagi.') } finally { e.disabled = false }
+}
 const loadPics = () => $$('img[data-pic]').forEach(async m => { const u = await pic(m.dataset.pic); if (u) { m.src = u; m.removeAttribute('data-pic') } else m.closest('.thumb')?.remove() })
 const shop = u => /shopee/i.test(u) ? 'Lihat di Shopee' : /tokopedia/i.test(u) ? 'Lihat di Tokopedia' : 'Buka tautan'
-const optHtml = (r, i) => picks(r).length ? `<ul class="picks">${picks(r).map((o, n) => `<li>${o[2] ? `<button class="thumb sk" data-a="zoom" data-i="${i}" data-v="${n}" aria-label="Perbesar foto ${esc(o[0])}"><img data-pic="${esc(o[2])}" alt=""></button>` : ''}<div><span>${esc(o[0])}</span>${safeUrl(o[1]) ? `<a class="lnk" href="${esc(safeUrl(o[1]))}" target="_blank" rel="noopener noreferrer">${shop(o[1])}</a>` : ''}</div></li>`).join('')}</ul>` : ''
+const optHtml = (r, i) => picks(r).length ? `<ul class="picks">${picks(r).map((o, n) => `<li>${isPic(o[2]) ? `<button class="thumb sk" data-a="zoom" data-i="${i}" data-v="${n}" aria-label="Perbesar foto ${esc(o[0])}"><img data-pic="${esc(o[2])}" alt=""></button>` : ''}<div><span>${esc(o[0])}</span>${safeUrl(o[1]) ? `<a class="lnk" href="${esc(safeUrl(o[1]))}" target="_blank" rel="noopener noreferrer">${shop(o[1])}</a>` : ''}${stored(o[2]) && !isPic(o[2]) ? `<button class="lnk" data-a="getFile" data-i="${i}" data-v="${n}">${ic('download', 15)}Unduh ${extOf(o[2]).toUpperCase()}${o[3] ? ' · ' + sizeText(o[3]) : ''}</button>` : ''}</div></li>`).join('')}</ul>` : ''
+const subHtml = (r, i) => subs(r).length ? `<ul class="subs">${subs(r).map((z, n) => `<li class="${z[1] ? 'done' : ''}"><label><span class="check"><input type="checkbox" data-a="sub" data-i="${i}" data-v="${n}" ${z[1] ? 'checked' : ''}><i>${ic('check', 13)}</i></span><span>${esc(z[0])}</span></label></li>`).join('')}</ul>` : ''
 async function zoom(e) {
   const o = picks(list(1)[+e.dataset.i])[+e.dataset.v], u = await pic(o[2]); if (!u) return
   box.innerHTML = `<div class="sheet"><div class="sec"><h2 id="boxTitle">${esc(o[0])}</h2><button class="ico" data-a="close" aria-label="Tutup">${ic('x')}</button></div><img class="big" src="${u}" alt="Foto ${esc(o[0])}">${safeUrl(o[1]) ? `<a class="btn pri" href="${esc(o[1])}" target="_blank" rel="noopener noreferrer">${shop(o[1])}</a>` : ''}</div>`
   box.showModal()
 }
 function taskRow(r, i, slim) {
-  const [due, near] = dueText(r[1]), sub = slim ? '' : [r[6], r[2]].filter(Boolean).map(esc).join(' · ')
-  return `<li class="row ${r[3] ? 'done' : ''}"><label class="check"><input type="checkbox" data-a="done" data-i="${i}" ${r[3] ? 'checked' : ''} aria-label="Selesai: ${esc(r[0])}"><i>${ic('check', 15)}</i></label><button class="t" data-a="open" data-k="1" data-i="${i}"><strong>${esc(r[0])}</strong>${sub ? `<span>${sub}</span>` : ''}</button>${r[5] === 'Tinggi' && !r[3] ? '<span class="tag mid">Prioritas</span>' : ''}${due && !r[3] ? `<span class="due ${near ? 'near' : ''}">${due}</span>` : ''}${slim ? '' : optHtml(r, i)}</li>`
+  const [due, near] = dueText(r[1]), sub = slim ? '' : [subs(r).length && `${subs(r).filter(z => z[1]).length} dari ${subs(r).length} isi selesai`, r[6], r[2]].filter(Boolean).map(esc).join(' · ')
+  return `<li class="row ${r[3] ? 'done' : ''}"><label class="check"><input type="checkbox" data-a="done" data-i="${i}" ${r[3] ? 'checked' : ''} aria-label="Selesai: ${esc(r[0])}"><i>${ic('check', 15)}</i></label><button class="t" data-a="open" data-k="1" data-i="${i}"><strong>${esc(r[0])}</strong>${sub ? `<span>${sub}</span>` : ''}</button>${r[5] === 'Tinggi' && !r[3] ? '<span class="tag mid">Prioritas</span>' : ''}${due && !r[3] ? `<span class="due ${near ? 'near' : ''}">${due}</span>` : ''}${slim ? '' : `<button class="ico edit" data-a="open" data-k="1" data-i="${i}" aria-label="Edit ${esc(r[0])}" title="Edit">${ic('pencil', 17)}</button>` + subHtml(r, i) + optHtml(r, i)}</li>`
 }
 const order = a => a.sort((x, y) => (x.r[3] ? 1 : 0) - (y.r[3] ? 1 : 0) || (x.r[1] || '9').localeCompare(y.r[1] || '9') || (y.r[5] === 'Tinggi') - (x.r[5] === 'Tinggi') || x.i - y.i)
 const withIndex = k => list(k).map((r, i) => ({ r, i }))
@@ -315,7 +343,7 @@ function drawList() {
   if (page === 1) {
     if (!a.length) return el.innerHTML = empty('Checklist masih kosong', 'Mulai dari satu hal kecil.', 1, 'Tambah tugas')
     const late = r => !r[3] && isDate(r[1]) && dayDiff(r[1]) < 0, f = { Semua: () => 1, 'Belum selesai': r => !r[3], Selesai: r => r[3], Terlambat: late, 'Prioritas tinggi': r => r[5] === 'Tinggi' }[u.s]
-    a = a.filter(o => f(o.r) && has(u.q, o.r[0], o.r[2], o.r[6], o.r[8], ...picks(o.r).map(z => z[0]), taskCat(o.r)))
+    a = a.filter(o => f(o.r) && has(u.q, o.r[0], o.r[2], o.r[6], o.r[8], ...picks(o.r).map(z => z[0]), ...subs(o.r).map(z => z[0]), taskCat(o.r)))
     if (!a.length) return el.innerHTML = none
     const cats = [...CATS, ...new Set(a.map(o => taskCat(o.r)).filter(c => !CATS.includes(c)))]
     el.innerHTML = cats.map(c => { const g = order(a.filter(o => taskCat(o.r) === c)); if (!g.length) return ''; const all = list(1).filter(r => taskCat(r) === c), n = all.filter(r => r[3]).length; return `<details class="group" data-c="${esc(c)}" ${u.shut[c] && !u.q ? '' : 'open'}><summary><h3>${esc(c)}</h3>${bar(pct(n, all.length), 'thin')}<span class="mute num">${n} dari ${all.length}</span>${ic('chevron-down')}</summary>${[...new Set(g.map(o => o.i).sort((p, q) => p - q).map(j => list(1)[j][8] || ''))].map(s => { const h = all.filter(r => (r[8] || '') === s); return `${s ? `<h4>${esc(s)}<span>${h.filter(r => r[3]).length} dari ${h.length}</span></h4>` : ''}<ul class="rows">${g.filter(o => (o.r[8] || '') === s).map(o => taskRow(o.r, o.i)).join('')}</ul>` }).join('')}</details>` }).join('')
@@ -347,7 +375,7 @@ function settings() {
 <section><h2>Foto berdua</h2>${photo() || '<p class="mute">Foto tampil di Beranda dan hanya terlihat setelah masuk.</p>'}<div class="acts"><label class="btn file">${ic('image', 17)}${photo() ? 'Ganti foto' : 'Pilih foto'}<input type="file" accept="image/*" data-a="photo"></label>${photo() ? b('unphoto', 'trash-2', 'Hapus foto') : ''}</div></section>
 <section><h2>Catatan untuk pasangan</h2><p class="mute">${x.catatan?.[uid]?.t ? '“' + esc(x.catatan[uid].t) + '”' : 'Belum ada catatan darimu.'}</p><div class="acts">${b('note', 'pencil', 'Tulis catatan')}</div></section>
 <section><h2>Perjalanan kita</h2><ul class="rows">${own.map((r, i) => `<li class="row"><button class="t" data-a="road" data-v="${i}"><strong>${esc(r[0])}</strong><span>${[long(r[1]), r[2] ? 'Selesai' : 'Belum selesai'].filter(Boolean).join(' · ')}</span></button>${ic('pencil', 16)}</li>`).join('')}</ul><div class="acts">${b('road', 'plus', 'Tambah momen', -1)}</div></section>
-<section><h2>Cadangan dan sinkronisasi</h2><p class="mute">${lastChange()} Cadangan berisi seluruh data kalian, jadi simpan di tempat pribadi.</p><div class="acts">${b('backup', 'download', 'Unduh cadangan')}${b('refresh', 'refresh-cw', 'Perbarui data')}</div></section>
+<section><h2>Cadangan dan sinkronisasi</h2><p class="mute">${lastChange()} Cadangan berisi seluruh data kalian, kecuali file lampiran tugas. Simpan di tempat pribadi.</p><div class="acts">${b('backup', 'download', 'Unduh cadangan')}${b('refresh', 'refresh-cw', 'Perbarui data')}</div></section>
 <section><h2>Akun</h2><div class="acts">${b('logout', 'log-out', 'Keluar')}</div></section></div>`
 }
 
@@ -356,52 +384,104 @@ const who = () => ['', ...people(), 'Berdua']
 /* [kolom, label, jenis, pilihan, atribut tambahan, keterangan] */
 const FORMS = {
   0: ['Detail pernikahan', () => [[0, 'Nama pasangan', 'text', 0, 'required placeholder="Nama & Nama"'], [1, 'Tanggal pernikahan', 'date'], ['jam', 'Jam mulai', 'time'], ['lokasi', 'Lokasi', 'text', 0, 'w'], [2, 'Batas anggaran', 'rp', 0, 'w']], 'detail pernikahan'],
-  1: ['Tugas', () => [[0, 'Nama tugas', 'text', 0, 'required'], [4, 'Kategori', 'select', CATS], [1, 'Tenggat', 'date'], [5, 'Prioritas', 'select', ['Normal', 'Tinggi', 'Rendah']], [6, 'Penanggung jawab', 'select', who()], [8, 'Kelompok', 'text', 0, 'w placeholder="Misalnya Makeup"', 'Opsional, untuk mengelompokkan tugas dalam satu kategori.'], [2, 'Catatan', 'area'], [7, 'Pilihan barang', 'area', 0, '', 'Opsional. Satu pilihan per baris: nama | tautan']], 'checklist'],
+  1: ['Tugas', () => [[0, 'Judul tugas', 'text', 0, 'required'], [2, 'Catatan', 'area'], ['isi', '', 'extra'], [4, 'Kategori', 'select', CATS], [1, 'Tenggat', 'date'], [5, 'Prioritas', 'select', ['Normal', 'Tinggi', 'Rendah']], [6, 'Penanggung jawab', 'select', who()], [8, 'Kelompok', 'text', 0, 'w placeholder="Misalnya Makeup"', 'Opsional, untuk mengelompokkan tugas dalam satu kategori.']], 'checklist'],
   2: ['Agenda', () => [[0, 'Nama agenda', 'text', 0, 'required'], [1, 'Tanggal', 'date', 0, 'required'], [3, 'Jam', 'time'], [4, 'Jenis', 'select', ['Survei', 'Pertemuan vendor', 'Fitting', 'Keluarga', 'Acara', 'Lainnya'], 'w'], [2, 'Lokasi atau catatan', 'area']], 'kalender'],
   3: ['Pengeluaran', () => [[0, 'Nama pengeluaran', 'text', 0, 'required'], [4, 'Kategori', 'select', CATS], [5, 'Jatuh tempo', 'date'], [1, 'Biaya', 'rp', 0, 'required'], [2, 'Sudah dibayar', 'rp'], [6, 'Cara bayar bertahap', 'select', ['DP', 'Cicilan'], 'w', 'Status menjadi Lunas saat pembayaran sama dengan biaya.'], [3, 'Vendor atau catatan', 'area']], 'anggaran'],
   4: ['Vendor', () => [[0, 'Nama vendor', 'text', 0, 'required'], [1, 'Kategori', 'select', CATS], [3, 'Status kerja sama', 'select', VSTAT], [2, 'Nama kontak', 'text'], [7, 'WhatsApp', 'tel', 0, 'placeholder="08…"'], [5, 'Harga', 'rp'], [6, 'Sudah dibayar', 'rp'], [4, 'Catatan', 'area']], 'vendor'],
   5: ['Tamu', () => [[0, 'Nama tamu', 'text', 0, 'required'], [1, 'Jumlah orang', 'int', 0, 'required'], [2, 'Konfirmasi', 'select', RSVP], [4, 'Kategori', 'select', GROUPS, 'w'], [3, 'Kontak atau keterangan', 'text', 0, 'w']], 'daftar tamu']
 }
-function sheet(title, fields, val, onSave, onDelete) {
+function sheet(title, fields, val, onSave, onDelete, extra) {
   box.innerHTML = `<form class="sheet" novalidate><div class="sec"><h2 id="boxTitle">${esc(title)}</h2><button type="button" class="ico" data-a="close" aria-label="Tutup">${ic('x')}</button></div><div class="grid">${fields.map(([k, l, t, o, attr = '', hint], n) => {
+    if (t === 'extra') return extra.html
     const v = val(k), wide = t === 'area' || n === 0 || /\bw\b/.test(attr), at = attr.replace(/\bw\b/, ''), id = `name="f${n}"`
     const c = t === 'select' ? `<select ${id}>${(v && !o.includes(v) ? [...o, v] : o).map(z => `<option value="${esc(z)}"${z === v ? ' selected' : ''}>${esc(z || 'Belum ditentukan')}</option>`).join('')}</select>` : t === 'area' ? `<textarea ${id}>${esc(v)}</textarea>` : t === 'rp' ? `<input ${id} type="text" inputmode="numeric" data-rp placeholder="Rp 0" autocomplete="off" value="${num(v) ? rp(v) : ''}" ${at}>` : t === 'int' ? `<input ${id} type="text" inputmode="numeric" autocomplete="off" value="${esc(v || 1)}" ${at}>` : `<input ${id} type="${t}" autocomplete="off" value="${esc(v)}" ${at}>`
     return `<label class="${wide ? 'w' : ''}">${l}${c}${hint ? `<small>${hint}</small>` : ''}</label>`
   }).join('')}</div><p class="err" role="alert" hidden></p><div class="ft"><button class="btn pri">Simpan</button>${onDelete ? `<button type="button" class="btn bad" data-del>${ic('trash-2', 17)}<span>Hapus</span></button>` : ''}</div></form>`
   const f = box.firstChild, err = f.querySelector('.err'), fail = t => { err.textContent = t; err.hidden = false; err.scrollIntoView({ block: 'nearest' }) }
-  const run = async (job, text) => { const bs = [...f.querySelectorAll('.ft .btn')]; bs.forEach(b => b.disabled = true); const r = await job(); bs.forEach(b => b.disabled = false); if (r === 'ok') { box.close(); say(text); render(); return } if (r !== 'offline') render(); fail(PROBLEM[r] || PROBLEM.offline) }
+  const run = async (job, text) => { const bs = [...f.querySelectorAll('.ft .btn')]; bs.forEach(b => b.disabled = true); err.hidden = true; const r = await job(); bs.forEach(b => b.disabled = false); if (r === 'ok') { box.close(); say(text); render(); return } if (r === 'conflict' || r === 'gone') render(); fail(PROBLEM[r] || r || PROBLEM.offline) }
   f.addEventListener('submit', e => {
     e.preventDefault(); if (f.querySelector('.pri').disabled) return
-    const out = fields.map(([k, l, t], n) => { const v = f.elements['f' + n].value.trim(); return [k, t === 'rp' ? num(v.replace(/\D/g, '')) : t === 'int' ? Math.max(1, num(v.replace(/\D/g, ''))) : v] })
+    const out = fields.map(([k, l, t], n) => { if (t === 'extra') return null; const v = f.elements['f' + n].value.trim(); return [k, t === 'rp' ? num(v.replace(/\D/g, '')) : t === 'int' ? Math.max(1, num(v.replace(/\D/g, ''))) : v] }).filter(Boolean)
     const miss = fields.findIndex(([, , , , a = ''], n) => /required/.test(a) && !f.elements['f' + n].value.trim())
     if (miss >= 0) { fail(`${fields[miss][1]} perlu diisi.`); f.elements['f' + miss].focus(); return }
     run(() => onSave(out), 'Tersimpan.')
   })
   f.addEventListener('input', e => { if ('rp' in e.target.dataset) { const n = num(e.target.value.replace(/\D/g, '')); e.target.value = n ? rp(n) : '' } })
+  if (extra) extra.bind(f, fail)
   const del = f.querySelector('[data-del]')
   if (del) del.onclick = () => { if (!del.dataset.sure) { del.dataset.sure = 1; del.querySelector('span').textContent = 'Yakin hapus?'; setTimeout(() => { delete del.dataset.sure; if (del.isConnected) del.querySelector('span').textContent = 'Hapus' }, 4000); return } run(onDelete, 'Entri dihapus.') }
   if (!box.open) box.showModal()
 }
-function parsePicks(text, orig) {
-  const old = orig ? picks(orig) : []
-  return text.split('\n').map(s => s.trim()).filter(Boolean).map(s => {
-    const url = (s.match(/https:\/\/\S+/) || [''])[0], name = s.replace(url, '').replace(/\s*\|\s*$/, '').trim() || 'Pilihan', was = old.find(z => z[0] === name) || old.find(z => url && z[1] === url)
-    return [name, url, was?.[2] || '']
-  })
+/* Isi tugas dan lampiran di dalam formulir tugas. Berkas baru diunggah saat Simpan ditekan. */
+function taskExtra(o) {
+  const items = subs(o || []).map(z => [...z]), files = (o ? picks(o) : []).map(z => ({ n: z[0] || '', u: z[1] || '', ref: z[2] || '', size: z[3] || 0, link: !z[2] })), made = new Set()
+  let f, fail, saved = false
+  const html = `<fieldset class="w extra"><legend>Isi tugas</legend><ul data-items></ul><button type="button" class="btn sm" data-x="item">${ic('plus', 17)}Tambah isi</button></fieldset>
+<fieldset class="w extra"><legend>Lampiran</legend><ul data-files></ul><div class="acts"><button type="button" class="btn sm" data-x="link">${ic('link', 17)}Tautan</button><label class="btn sm file">${ic('image', 17)}Gambar<input type="file" accept="image/*" multiple aria-label="Tambah gambar"></label><label class="btn sm file">${ic('paperclip', 17)}File<input type="file" accept=".${Object.keys(MIME).join(',.')}" multiple aria-label="Tambah file"></label></div><small>Maksimal 10 MB per file. Hanya kalian berdua yang bisa membukanya.</small></fieldset>`
+  const drop = (kind, n, l) => `<button type="button" class="ico" data-x="${kind}" data-v="${n}" aria-label="Hapus ${esc(l || 'baris ini')}">${ic('trash-2', 17)}</button>`
+  const draw = () => {
+    f.querySelector('[data-items]').innerHTML = items.map((z, n) => `<li><input type="text" data-t="${n}" value="${esc(z[0])}" placeholder="Misalnya bandingkan harga" aria-label="Isi ${n + 1}">${drop('noitem', n, z[0])}</li>`).join('')
+    f.querySelector('[data-files]').innerHTML = files.map((z, n) => `<li>${z.link ? `<span class="kind">${ic('link')}</span>` : z.view || isPic(z.ref) ? `<span class="kind"><img ${z.view ? `src="${z.view}"` : `data-pic="${esc(z.ref)}"`} alt=""></span>` : `<span class="kind">${ic('file-text')}</span>`}<div><input type="text" data-n="${n}" value="${esc(z.n)}" placeholder="Nama lampiran" aria-label="Nama lampiran ${n + 1}">${z.link || z.u ? `<input type="text" inputmode="url" autocapitalize="none" data-u="${n}" value="${esc(z.u)}" placeholder="https://…" aria-label="Tautan ${n + 1}">` : `<small>${[(extOf(z.ref) || extOf(z.file?.name)).toUpperCase(), sizeText(z.size)].filter(Boolean).join(' · ')}</small>`}</div>${drop('nofile', n, z.n)}</li>`).join('')
+    f.querySelectorAll('[data-files] img[data-pic]').forEach(async m => { const u = await pic(m.dataset.pic); if (u) m.src = u })
+  }
+  return {
+    html,
+    bind(form, no) {
+      f = form; fail = no; draw()
+      const add = () => { items.push(['', false]); draw(); f.querySelector(`[data-t="${items.length - 1}"]`).focus() }
+      f.addEventListener('input', e => { const q = e.target.dataset; if (q.t) items[q.t][0] = e.target.value; if (q.n) files[q.n].n = e.target.value; if (q.u) files[q.u].u = e.target.value })
+      f.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.t) { e.preventDefault(); if (e.target.value.trim()) add() } })
+      f.addEventListener('click', e => {
+        const b = e.target.closest('[data-x]'); if (!b) return
+        const v = +b.dataset.v
+        if (b.dataset.x === 'item') add()
+        if (b.dataset.x === 'noitem') { items.splice(v, 1); draw() }
+        if (b.dataset.x === 'nofile') { files.splice(v, 1); draw() }
+        if (b.dataset.x === 'link') { files.push({ n: '', u: '', ref: '', link: true }); draw(); f.querySelector(`[data-u="${files.length - 1}"]`).focus() }
+      })
+      f.addEventListener('change', async e => {
+        if (e.target.type !== 'file') return
+        const chosen = [...e.target.files]; e.target.value = ''
+        for (const raw of chosen) {
+          const file = await shrink(raw)
+          if (!MIME[extOf(file.name)]) { fail(`Format ${raw.name} belum didukung. Gunakan gambar, PDF, dokumen Office, TXT, CSV, atau ZIP.`); continue }
+          if (file.size > MAXFILE) { fail(`${raw.name} lebih dari 10 MB.`); continue }
+          files.push({ n: raw.name.replace(/\.[^.]+$/, ''), u: '', ref: '', size: file.size, file, view: isPic('00000000-0000-0000-0000-000000000000.' + extOf(file.name)) ? URL.createObjectURL(file) : '' })
+        }
+        if (f.isConnected) draw()
+      })
+      box.addEventListener('close', () => { files.forEach(z => z.view && URL.revokeObjectURL(z.view)); if (!saved && made.size) sweep([...made]) }, { once: true })
+    },
+    async collect() {
+      for (const z of files) if (z.link || z.u) { z.u = z.u.trim(); if (z.u && !/^[a-z]+:/i.test(z.u)) z.u = 'https://' + z.u; if (!safeUrl(z.u)) return { error: 'Ada tautan yang kosong atau belum benar. Contoh: https://shopee.co.id/…' } }
+      for (const z of files) if (z.file && !z.ref) try { z.ref = await upload(z.file); made.add(z.ref) } catch { return { error: `${z.n || 'Lampiran'} belum terunggah. Isianmu masih ada. Periksa koneksi, lalu tekan Simpan lagi.` } }
+      const host = u => { try { return new URL(u).hostname.replace(/^www\./, '') } catch { return 'Tautan' } }
+      return { isi: items.map(z => [z[0].trim(), !!z[1]]).filter(z => z[0]), lampiran: files.map(z => [z.n.trim() || (z.u ? host(z.u) : 'Lampiran'), z.u, z.ref, ...(z.size ? [z.size] : [])]) }
+    },
+    done() { saved = true; sweep([...made, ...(o ? picks(o).map(z => z[2]) : [])]) }
+  }
 }
 function entry(k, i = -1, day = '') {
   const [title, fields, what] = FORMS[k], fs = fields()
   if (!k) { const o = d[0] || []; return sheet(title, fs, c => typeof c === 'string' ? ex()[c] || '' : o[c] ?? '', out => mutate(n => { const r = [...(n[0] || [])]; out.forEach(([c, v]) => typeof c === 'string' ? n[6][c] = v : r[c] = v); n[0] = r }, what)) }
   const o = i >= 0 ? list(k)[i] : null; if (i >= 0 && !o) return
   const orig = o && structuredClone(o)
-  const val = c => { if (k === 1 && c === 7) return o ? picks(o).map(z => z[0] + (z[1] ? ' | ' + z[1] : '')).join('\n') : ''; const v = o?.[c]; if (v !== undefined && v !== '' && v !== null) return v; if (!o) return { '2:1': day, '4:3': 'Survei', '1:4': 'Lainnya', '3:4': 'Lainnya', '5:4': 'Teman' }[k + ':' + c] ?? ''; return { '1:4': taskCat(o), '3:4': costCat(o), '5:4': guestCat(o), '4:7': waNumber(o) }[k + ':' + c] ?? '' }
-  sheet(i < 0 ? 'Tambah ' + title.toLowerCase() : title, fs, val, out => mutate(n => {
-    let j = -1; if (orig) { j = find(n[k], i, orig); if (j < 0) return false }
-    const r = orig ? [...orig] : []; out.forEach(([c, v]) => { r[c] = k === 1 && c === 7 ? parsePicks(v, orig) : v })
-    if (k === 1) r[3] = !!r[3]
-    for (let z = 0; z < r.length; z++) if (r[z] === undefined) r[z] = ''
-    if (j < 0) n[k].push(r); else n[k][j] = r
-  }, what), orig && (() => mutate(n => { const j = find(n[k], i, orig); if (j < 0) return false; n[k].splice(j, 1) }, what)))
+  const val = c => { const v = o?.[c]; if (v !== undefined && v !== '' && v !== null) return v; if (!o) return { '2:1': day, '4:3': 'Survei', '1:4': 'Lainnya', '3:4': 'Lainnya', '5:4': 'Teman' }[k + ':' + c] ?? ''; return { '1:4': taskCat(o), '3:4': costCat(o), '5:4': guestCat(o), '4:7': waNumber(o) }[k + ':' + c] ?? '' }
+  const extra = k === 1 ? taskExtra(orig) : null
+  const save = async out => {
+    const add = extra ? await extra.collect() : {}; if (add.error) return add.error
+    const res = await mutate(n => {
+      let j = -1; if (orig) { j = find(n[k], i, orig); if (j < 0) return false }
+      const r = orig ? [...orig] : []; out.forEach(([c, v]) => { r[c] = v })
+      if (k === 1) { r[3] = !!r[3]; r[7] = add.lampiran; r[9] = add.isi }
+      for (let z = 0; z < r.length; z++) if (r[z] === undefined) r[z] = ''
+      if (j < 0) n[k].push(r); else n[k][j] = r
+    }, what)
+    if (res === 'ok' && extra) extra.done()
+    return res
+  }
+  const remove = async () => { const res = await mutate(n => { const j = find(n[k], i, orig); if (j < 0) return false; n[k].splice(j, 1) }, what); if (res === 'ok' && extra) extra.done(); return res }
+  sheet((i < 0 ? 'Tambah ' : k === 1 ? 'Edit ' : '') + (i < 0 || k === 1 ? title.toLowerCase() : title), fs, val, save, orig && remove, extra)
 }
 const noteForm = () => sheet('Catatan untuk pasangan', [['t', 'Catatan kecil', 'area', 0, '', 'Kosongkan lalu simpan untuk menghapus catatan.']], () => ex().catatan?.[uid]?.t || '', out => mutate(n => { const t = out[0][1].slice(0, 280); n[6].catatan = { ...n[6].catatan }; if (t) n[6].catatan[uid] = { t, pada: Date.now() }; else delete n[6].catatan[uid] }, 'catatan'))
 const meForm = () => sheet('Sapaan dan monogram', [['nama', 'Nama panggilanmu', 'text'], ['mono', 'Monogram', 'text', 0, 'w placeholder="A & B"', 'Dua huruf yang dipisah tanda &. Halaman login memakai monogram terpisah.']], k => k === 'nama' ? me() : mono().join(' & '), out => mutate(n => { n[6].orang = { ...n[6].orang, [uid]: out[0][1].slice(0, 40) }; const m = out[1][1].split('&').map(x => x.trim().slice(0, 2)).filter(Boolean); n[6].monogram = m.length === 2 ? m.join(' & ') : '' }, 'pengaturan'))
@@ -428,6 +508,10 @@ function confetti() {
   c.innerHTML = Array.from({ length: 44 }, (_, i) => `<i style="left:${Math.random() * 100}%;background:${['#8FAFC9', '#C5A66A', '#DCE8F2', '#DDE9E0', '#F3E3E3', '#345B82'][i % 6]};animation-delay:${Math.random() * .7}s;--dx:${Math.random() * 160 - 80}px;--r:${Math.random() * 720 - 360}deg"></i>`).join('')
   document.body.append(c); setTimeout(() => c.remove(), 3400)
 }
+async function setSub(input) {
+  const i = +input.dataset.i, n = +input.dataset.v, o = structuredClone(list(1)[i]), v = input.checked
+  await quiet(m => { const same = r => r && r[0] === o[0] && r[1] === o[1], j = same(m[1][i]) ? i : m[1].findIndex(same), z = j < 0 ? null : subs(m[1][j]).find((q, p) => p === n && q[0] === o[9][n][0]) || subs(m[1][j]).find(q => q[0] === o[9][n][0]); if (!z) return false; z[1] = v }, 'checklist')
+}
 async function setDone(input) {
   const i = +input.dataset.i, o = structuredClone(list(1)[i]), v = input.checked
   input.closest('.row').classList.toggle('done', v)
@@ -442,7 +526,7 @@ function backup() {
 /* ---------- interaksi ---------- */
 const ACTS = {
   go: (e) => { if (box.open) box.close(); go(+e.dataset.v) }, add: e => entry(+e.dataset.k, -1, e.dataset.v || ''), open: e => entry(+e.dataset.k, +e.dataset.i),
-  close: () => box.close(), more, zoom, note: noteForm, me: meForm, road: e => roadForm(+e.dataset.v), backup,
+  close: () => box.close(), more, zoom, getFile, note: noteForm, me: meForm, road: e => roadForm(+e.dataset.v), backup,
   refresh: () => { if (box.open) box.close(); refresh(true) }, retry: () => open(),
   logout: async () => { await db.auth.signOut({ scope: 'local' }); location.replace(location.pathname) },
   theme: e => quiet(n => { n[6].tema = e.dataset.v }, 'tema'), unphoto: () => quiet(n => { delete n[6].foto }, 'foto', 'Foto dihapus.'),
@@ -457,7 +541,7 @@ document.addEventListener('click', e => {
   if (e.target === box) { const r = box.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) box.close(); return }
   const b = e.target.closest('[data-a]'); if (b && b.tagName !== 'INPUT' && ACTS[b.dataset.a]) ACTS[b.dataset.a](b)
 })
-document.addEventListener('change', e => { const t = e.target; if (t.dataset.a === 'done') setDone(t); else if (t.dataset.a === 'photo') setPhoto(t.files[0]); else if (t.dataset.f && ui[page]) { ui[page][t.dataset.f] = t.value; drawList() } })
+document.addEventListener('change', e => { const t = e.target; if (t.dataset.a === 'done') setDone(t); else if (t.dataset.a === 'sub') setSub(t); else if (t.dataset.a === 'photo') setPhoto(t.files[0]); else if (t.dataset.f && ui[page]) { ui[page][t.dataset.f] = t.value; drawList() } })
 document.addEventListener('input', e => { if (e.target.dataset.f === 'q' && ui[page]) { ui[page].q = e.target.value; drawList() } })
 document.addEventListener('submit', e => { if (e.target.id === 'login') submitLogin(e) })
 

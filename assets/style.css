@@ -215,6 +215,12 @@ textarea{min-height:92px;resize:vertical}
 .group .rows+h4{margin-top:10px}
 .group:has(h4) .rows{padding-bottom:0}.group:has(h4){padding-bottom:0}.group:has(h4) .rows:last-child{padding-bottom:18px}
 .group .row{flex-wrap:wrap}
+.group .row .t{flex:1 1 0}
+.row .edit{margin-right:-12px}
+.subs{flex:1 0 100%;padding:0 0 8px 40px}
+.subs label{display:flex;align-items:center;gap:4px;min-height:44px;cursor:pointer;font-size:14px;overflow-wrap:anywhere}
+.subs .check{margin:0 0 0 -8px}.subs .check i{width:18px;height:18px}
+.subs .done label{color:var(--mute);text-decoration:line-through}
 .picks{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:12px 28px;padding:0 0 12px 43px}
 .picks li{display:flex;align-items:center;gap:14px;flex:0 1 330px;min-width:0}
 .picks li>div{min-width:0;display:flex;flex-direction:column;align-items:flex-start;font-size:14px;overflow-wrap:anywhere}
@@ -287,6 +293,18 @@ dialog::backdrop{background:rgba(36,54,75,.38)}
 .sheet label.w{grid-column:1/-1}
 .sheet label small{font-weight:400;color:var(--mute);font-size:13px}
 .sheet label input,.sheet label select,.sheet label textarea{font-weight:400}
+.sheet fieldset{grid-column:1/-1;border:0;margin:0;padding:0;min-width:0}
+.sheet legend{font-size:14px;font-weight:500;padding:0 0 6px}
+.extra li{display:flex;align-items:flex-start;gap:8px;margin-bottom:10px}
+.extra li>input{flex:1;min-width:0}
+.extra li>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.extra small{color:var(--mute);font-size:13px;display:block}
+.extra .acts{margin-bottom:8px}
+.extra .ico{margin-top:2px}
+.kind{width:48px;height:48px;border-radius:8px;background:var(--tint);color:var(--main);display:grid;place-items:center;flex:none;overflow:hidden}
+.kind img{width:100%;height:100%;object-fit:cover}
+.btn.sm{min-height:44px;padding:0 16px;font-size:14px}
+.sheet label.btn{flex-direction:row;font-weight:600;gap:8px}
 .sheet .err{color:#743B3B;background:#F8ECEC;padding:10px 14px;border-radius:8px;font-size:14px}
 .sheet .ft{display:flex;gap:10px;justify-content:space-between;flex-direction:row-reverse}
 .more{display:flex;flex-direction:column}
