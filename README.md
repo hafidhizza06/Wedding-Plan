@@ -3,6 +3,7 @@
 Website perencanaan pernikahan pribadi. HTML, CSS, dan JavaScript biasa di GitHub Pages, dengan data di Supabase.
 
 - `index.html` halaman, `assets/app.js` logika, `assets/style.css` tampilan
+- `assets/mood.js` menu Moodboard, dengan contoh gambar di `assets/mb/`
 - `assets/config.js` alamat dan publishable key Supabase serta monogram halaman login
 - `schema.sql` skema awal tabel
 

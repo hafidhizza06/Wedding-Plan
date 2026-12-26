@@ -7,7 +7,8 @@
    3 biaya      [nama, biaya, dibayar, catatan | kategori, jatuh tempo, cara bayar]
    4 vendor     [nama, kategori, kontak, status, catatan | harga, dibayar, whatsapp]
    5 tamu       [nama, jumlah, konfirmasi, kontak | kategori, undangan (Fisik/Digital)]
-   6 lainnya    {lokasi, jam, monogram, tema, foto, orang, catatan, tonggak, kunci, ubah} */
+   6 lainnya    {lokasi, jam, monogram, tema, foto, orang, catatan, tonggak, kunci, ubah, papan}
+     papan (Moodboard) dijelaskan di mood.js */
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)]
 const root = $('#root'), box = $('#box'), toastEl = $('#toast')
 const calm = matchMedia('(prefers-reduced-motion:reduce)')
@@ -26,7 +27,9 @@ const long = x => fmt(x, { day: 'numeric', month: 'long', year: 'numeric' })
 const dayDiff = x => Math.round((Date.parse(x) - Date.parse(iso(new Date()))) / 864e5)
 const ic = (n, s = 20) => `<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICONS[n] || ''}</svg>`
 
-const NAV = [['Beranda', 'house'], ['Checklist', 'list-checks'], ['Kalender', 'calendar-days'], ['Anggaran', 'wallet'], ['Vendor', 'store'], ['Daftar Tamu', 'users'], ['Pengaturan', 'settings']]
+const NAV = [['Beranda', 'house'], ['Checklist', 'list-checks'], ['Kalender', 'calendar-days'], ['Anggaran', 'wallet'], ['Vendor', 'store'], ['Daftar Tamu', 'users'], ['Pengaturan', 'settings'], ['Moodboard', 'swatch-book']]
+/* Urutan menu di layar. Nomor halaman mengikuti NAV dan tidak berubah. */
+const SIDE = [0, 1, 2, 7, 3, 4, 5, 6], DOCK = [0, 1, 7, 3], MORE = [2, 4, 5, 6]
 const CATS = ['Administrasi', 'Venue', 'Catering', 'Dekorasi', 'Wedding Organizer', 'Dokumentasi', 'Busana', 'Seserahan', 'Undangan', 'Souvenir', 'Transportasi', 'Honeymoon', 'Lainnya']
 const GUESS = [['Seserahan', /seserahan|mahar|hantaran/i], ['Catering', /cater|kater|makanan|menu|test food/i], ['Dokumentasi', /dokumentasi|foto|photo|video/i], ['Wedding Organizer', /organi[sz]er|\bwo\b|susunan acara|\bmc\b/i], ['Undangan', /undangan|tamu/i], ['Venue', /venue|gedung|lokasi|tempat acara/i], ['Dekorasi', /dekor|bunga|pelaminan/i], ['Busana', /busana|baju|gaun|jas\b|kebaya|rias|makeup|cincin/i], ['Souvenir', /souvenir|suvenir|hampers/i], ['Transportasi', /transport|mobil|bus\b/i], ['Honeymoon', /honeymoon|bulan madu/i], ['Administrasi', /dokumen|\bkua\b|administrasi|surat|anggaran/i]]
 const COLORS = { Catering: '#2F5B8A', Venue: '#C9A458', Dekorasi: '#3F7560', Busana: '#D99C9C', Dokumentasi: '#5E93C4' }, REST = '#A3AEBB'
@@ -114,7 +117,7 @@ async function refresh(loud) {
   try {
     await queue
     if (!loud) { const { data: x, error } = await table().select('rev').eq('id', 1).maybeSingle(); if (error || !x || x.rev === rev) return }
-    if (!loud && (box.open || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName))) return
+    if (!loud && (box.open || dragging() || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName))) return
     await load(); render(); say(loud ? 'Data sudah yang terbaru.' : 'Ada perubahan baru dari pasanganmu.')
   } catch { if (loud) say(PROBLEM.offline) }
 }
@@ -171,7 +174,7 @@ const slug = s => s.toLowerCase().replace(/\s/g, '-')
 const monoHtml = () => { const [a, b] = mono(); return `<div class="monogram" role="img" aria-label="Monogram ${esc(a)} dan ${esc(b)}"><span>${esc(a)}</span><i>&amp;</i><span>${esc(b)}</span></div>` }
 function shell() {
   let mini = false; try { mini = localStorage.getItem('wedding-mini') === '1' } catch {}
-  root.innerHTML = `<div class="shell ${mini ? 'mini' : ''}"><aside class="side"><div class="top"><div id="mono"></div><button class="ico" data-a="mini"></button></div><nav aria-label="Navigasi utama">${NAV.map((n, i) => `<button data-a="go" data-v="${i}" title="${n[0]}">${ic(n[1])}<span>${n[0]}</span></button>`).join('')}</nav><div class="sync" id="sync"></div></aside><main id="app" tabindex="-1" style="outline:0"></main><nav class="dock" aria-label="Navigasi ponsel">${NAV.slice(0, 4).map((n, i) => `<button data-a="go" data-v="${i}">${ic(n[1], 21)}${n[0]}</button>`).join('')}<button data-a="more">${ic('ellipsis', 21)}Lainnya</button></nav></div>`
+  root.innerHTML = `<div class="shell ${mini ? 'mini' : ''}"><aside class="side"><div class="top"><div id="mono"></div><button class="ico" data-a="mini"></button></div><nav aria-label="Navigasi utama">${SIDE.map(i => `<button data-a="go" data-v="${i}" title="${NAV[i][0]}">${ic(NAV[i][1])}<span>${NAV[i][0]}</span></button>`).join('')}</nav><div class="sync" id="sync"></div></aside><main id="app" tabindex="-1" style="outline:0"></main><nav class="dock" aria-label="Navigasi ponsel">${DOCK.map(i => `<button data-a="go" data-v="${i}">${ic(NAV[i][1], 21)}${NAV[i][0]}</button>`).join('')}<button data-a="more">${ic('ellipsis', 21)}Lainnya</button></nav></div>`
   miniIcon()
 }
 const miniIcon = () => { const m = $('.shell').classList.contains('mini'), b = $('[data-a=mini]'); b.innerHTML = ic(m ? 'panel-left-open' : 'panel-left-close'); b.setAttribute('aria-label', m ? 'Lebarkan menu' : 'Ciutkan menu') }
@@ -182,11 +185,12 @@ function render(enter) {
   $('#mono').innerHTML = monoHtml()
   $('#sync').innerHTML = `Tersinkron.<br>${lastChange()}<br><button class="lnk" data-a="refresh">Perbarui</button>`
   $$('[data-a=go]').forEach(b => +b.dataset.v === page ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'))
-  page > 3 ? $('[data-a=more]').setAttribute('aria-current', 'page') : $('[data-a=more]').removeAttribute('aria-current')
+  !DOCK.includes(page) ? $('[data-a=more]').setAttribute('aria-current', 'page') : $('[data-a=more]').removeAttribute('aria-current')
   document.title = NAV[page][0] + ' · Our Wedding Journey'
-  const app = $('#app'), html = [home, tasks, calendar, money, vendors, guests, settings][page]()
+  const app = $('#app'), html = [home, tasks, calendar, money, vendors, guests, settings, moodPage][page]()
   app.innerHTML = page ? `<div class="page ${enter ? 'enter' : ''}">${html}</div>` : `<div class="${enter ? 'enter' : ''}">${html}</div>`
   if (page in ui) drawList()
+  if (page === 7) drawMood()
   tick(); if (enter && !calm.matches) $$('[data-up]').forEach(countUp)
 }
 function countUp(e) { const to = +e.dataset.up, t0 = performance.now(), f = t => { const p = Math.min(1, (t - t0) / 400); e.textContent = Math.round(to * (1 - (1 - p) ** 3)) + '%'; if (p < 1 && e.isConnected) requestAnimationFrame(f) }; requestAnimationFrame(f) }
@@ -255,8 +259,8 @@ async function upload(file) {
   if (error) throw error
   return ref
 }
-/* Hapus berkas yang tidak lagi dipakai tugas mana pun. Gagal menghapus tidak mengganggu data. */
-async function sweep(refs) { const used = new Set(list(1).flatMap(r => picks(r).map(z => z[2]))), a = refs.filter(r => stored(r) && !used.has(r)); if (a.length) try { await store().remove(a) } catch {} }
+/* Hapus berkas yang tidak lagi dipakai tugas maupun moodboard. Gagal menghapus tidak mengganggu data. */
+async function sweep(refs) { const used = new Set(list(1).flatMap(r => picks(r).map(z => z[2])).concat(pins().map(z => z.r))), a = refs.filter(r => stored(r) && !used.has(r)); if (a.length) try { await store().remove(a) } catch {} }
 async function getFile(e) {
   const o = picks(list(1)[+e.dataset.i])[+e.dataset.v]; e.disabled = true
   try { const { data, error } = await store().download(o[2]); if (error) throw error; const a = document.createElement('a'), u = URL.createObjectURL(data), x = extOf(o[2]); a.href = u; a.download = extOf(o[0]) === x ? o[0] : o[0] + '.' + x; a.click(); setTimeout(() => URL.revokeObjectURL(u), 10000) } catch { say('File belum bisa dibuka. Periksa koneksi, lalu coba lagi.') } finally { e.disabled = false }
@@ -376,7 +380,7 @@ function settings() {
 <section><h2>Foto berdua</h2>${photo() || '<p class="mute">Foto tampil di Beranda dan hanya terlihat setelah masuk.</p>'}<div class="acts"><label class="btn file">${ic('image', 17)}${photo() ? 'Ganti foto' : 'Pilih foto'}<input type="file" accept="image/*" data-a="photo"></label>${photo() ? b('unphoto', 'trash-2', 'Hapus foto') : ''}</div></section>
 <section><h2>Catatan untuk pasangan</h2><p class="mute">${x.catatan?.[uid]?.t ? '“' + esc(x.catatan[uid].t) + '”' : 'Belum ada catatan darimu.'}</p><div class="acts">${b('note', 'pencil', 'Tulis catatan')}</div></section>
 <section><h2>Perjalanan kita</h2><ul class="rows">${own.map((r, i) => `<li class="row"><button class="t" data-a="road" data-v="${i}"><strong>${esc(r[0])}</strong><span>${[long(r[1]), r[2] ? 'Selesai' : 'Belum selesai'].filter(Boolean).join(' · ')}</span></button>${ic('pencil', 16)}</li>`).join('')}</ul><div class="acts">${b('road', 'plus', 'Tambah momen', -1)}</div></section>
-<section><h2>Cadangan dan sinkronisasi</h2><p class="mute">${lastChange()} Cadangan berisi seluruh data kalian, kecuali file lampiran tugas. Simpan di tempat pribadi.</p><div class="acts">${b('backup', 'download', 'Unduh cadangan')}${b('refresh', 'refresh-cw', 'Perbarui data')}</div></section>
+<section><h2>Cadangan dan sinkronisasi</h2><p class="mute">${lastChange()} Cadangan berisi seluruh data kalian, kecuali foto moodboard dan file lampiran tugas. Simpan di tempat pribadi.</p><div class="acts">${b('backup', 'download', 'Unduh cadangan')}${b('refresh', 'refresh-cw', 'Perbarui data')}</div></section>
 <section><h2>Akun</h2><div class="acts">${b('logout', 'log-out', 'Keluar')}</div></section></div>`
 }
 
@@ -491,7 +495,7 @@ function roadForm(i) {
   sheet(o ? 'Momen' : 'Tambah momen', [[0, 'Nama momen', 'text', 0, 'required'], [1, 'Tanggal', 'date'], [2, 'Status', 'select', ['Belum selesai', 'Selesai']]], c => c === 2 ? o?.[2] ? 'Selesai' : 'Belum selesai' : o?.[c] ?? '', out => mutate(n => { const a = rows(n), r = [out[0][1], out[1][1], out[2][1] === 'Selesai']; if (!o) { a.push(r); return } const j = find(a, i, o); if (j < 0) return false; a[j] = r }, 'perjalanan'), o && (() => mutate(n => { const a = rows(n), j = find(a, i, o); if (j < 0) return false; a.splice(j, 1) }, 'perjalanan')))
 }
 function more() {
-  box.innerHTML = `<div class="sheet"><div class="sec"><h2 id="boxTitle">Lainnya</h2><button class="ico" data-a="close" aria-label="Tutup">${ic('x')}</button></div><div class="more">${[4, 5, 6].map(i => `<button data-a="go" data-v="${i}">${ic(NAV[i][1])}${NAV[i][0]}</button>`).join('')}<button data-a="refresh">${ic('refresh-cw')}Perbarui data</button><button data-a="logout">${ic('log-out')}Keluar</button></div><p class="mute" style="font-size:14px">${lastChange()}</p></div>`
+  box.innerHTML = `<div class="sheet"><div class="sec"><h2 id="boxTitle">Lainnya</h2><button class="ico" data-a="close" aria-label="Tutup">${ic('x')}</button></div><div class="more">${MORE.map(i => `<button data-a="go" data-v="${i}">${ic(NAV[i][1])}${NAV[i][0]}</button>`).join('')}<button data-a="refresh">${ic('refresh-cw')}Perbarui data</button><button data-a="logout">${ic('log-out')}Keluar</button></div><p class="mute" style="font-size:14px">${lastChange()}</p></div>`
   box.showModal()
 }
 async function setPhoto(file) {
@@ -540,6 +544,7 @@ const ACTS = {
   day: e => { picked = e.dataset.v; render(); $(`[data-a=day][data-v="${picked}"]`)?.focus() },
   month: e => { month.setMonth(month.getMonth() + +e.dataset.v); const t = iso(new Date()); picked = t.startsWith(iso(month).slice(0, 7)) ? t : iso(month); render(); $(`[data-a=month][data-v="${e.dataset.v}"]`)?.focus() },
   mini: () => { const m = $('.shell').classList.toggle('mini'); try { localStorage.setItem('wedding-mini', m ? '1' : '0') } catch {} miniIcon() },
+  ...MOOD,
   clear: () => { unfilter(ui[page]); render() },
   mode: e => loginView(e.dataset.v),
   eye: e => { const i = e.parentNode.querySelector('input'), show = i.type === 'password'; i.type = show ? 'text' : 'password'; e.innerHTML = ic(show ? 'eye-off' : 'eye'); e.setAttribute('aria-label', show ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi') }
