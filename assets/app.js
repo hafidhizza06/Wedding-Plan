@@ -6,7 +6,7 @@
    2 agenda     [nama, tanggal, lokasi | jam, jenis]
    3 biaya      [nama, biaya, dibayar, catatan | kategori, jatuh tempo, cara bayar]
    4 vendor     [nama, kategori, kontak, status, catatan | harga, dibayar, whatsapp]
-   5 tamu       [nama, jumlah, konfirmasi, kontak | kategori]
+   5 tamu       [nama, jumlah, konfirmasi, kontak | kategori, undangan (Fisik/Digital)]
    6 lainnya    {lokasi, jam, monogram, tema, foto, orang, catatan, tonggak, kunci, ubah} */
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)]
 const root = $('#root'), box = $('#box'), toastEl = $('#toast')
@@ -31,13 +31,14 @@ const CATS = ['Administrasi', 'Venue', 'Catering', 'Dekorasi', 'Wedding Organize
 const GUESS = [['Seserahan', /seserahan|mahar|hantaran/i], ['Catering', /cater|kater|makanan|menu|test food/i], ['Dokumentasi', /dokumentasi|foto|photo|video/i], ['Wedding Organizer', /organi[sz]er|\bwo\b|susunan acara|\bmc\b/i], ['Undangan', /undangan|tamu/i], ['Venue', /venue|gedung|lokasi|tempat acara/i], ['Dekorasi', /dekor|bunga|pelaminan/i], ['Busana', /busana|baju|gaun|jas\b|kebaya|rias|makeup|cincin/i], ['Souvenir', /souvenir|suvenir|hampers/i], ['Transportasi', /transport|mobil|bus\b/i], ['Honeymoon', /honeymoon|bulan madu/i], ['Administrasi', /dokumen|\bkua\b|administrasi|surat|anggaran/i]]
 const COLORS = { Catering: '#2F5B8A', Venue: '#C9A458', Dekorasi: '#3F7560', Busana: '#D99C9C', Dokumentasi: '#5E93C4' }, REST = '#A3AEBB'
 const VSTAT = ['Wishlist', 'Survei', 'Negosiasi', 'Dipesan', 'Selesai'], RSVP = ['Belum menjawab', 'Hadir', 'Tidak hadir']
+const INVITE = ['Fisik', 'Digital'], UNSET = 'Belum ditentukan', invite = r => INVITE.includes(r[5]) ? r[5] : UNSET
 const GROUPS = ['Keluarga mempelai pria', 'Keluarga mempelai wanita', 'Teman', 'Rekan kerja', 'Lainnya']
 const THEMES = [['', 'Dusty Navy', '#345B82'], ['sage', 'Soft Sage', '#3F6654'], ['rose', 'Rosewood', '#85505A'], ['night', 'Deep Blue', '#24364B']]
 const QUOTES = ['Whatever our souls are made of, his and mine are the same.|Emily Brontë', 'Rumah adalah siapa yang menunggu, bukan di mana.', 'Pelan-pelan saja. Yang penting berdua.', 'Hal kecil yang dikerjakan bersama akan menjadi cerita besar.', 'Every love story is beautiful, but ours is my favorite.', 'Satu tugas selesai, satu langkah lebih dekat.', 'Grow old along with me! The best is yet to be.|Robert Browning', 'Rencana boleh berubah. Kita tetap kita.', 'Dua keluarga, satu meja, banyak tawa.']
 
 const fresh = () => [['', '', 0], ['Tentukan tanggal dan lokasi', 'Susun anggaran bersama', 'Buat daftar tamu awal', 'Survei tempat acara', 'Pilih katering', 'Pesan dokumentasi', 'Siapkan dokumen pernikahan', 'Kirim undangan', 'Finalisasi susunan acara'].map(x => [x, '', '', false]), [], [], [], []]
 let d = fresh(), rev = 0, uid = '', page = 0, db, ready = false, queue = Promise.resolve(), month = new Date(), picked = iso(new Date()), seenAt = 0
-const ui = { 1: { q: '', s: 'Semua', shut: {} }, 3: { q: '', s: 'Semua' }, 4: { q: '', s: 'Semua', c: 'Semua' }, 5: { q: '', s: 'Semua', c: 'Semua' } }
+const ui = { 1: { q: '', s: 'Semua', shut: {} }, 3: { q: '', s: 'Semua' }, 4: { q: '', s: 'Semua', c: 'Semua' }, 5: { q: '', s: 'Semua', c: 'Semua', u: 'Semua' } }
 month.setDate(1)
 
 /* ---------- pembacaan data ---------- */
@@ -189,7 +190,7 @@ function render(enter) {
   tick(); if (enter && !calm.matches) $$('[data-up]').forEach(countUp)
 }
 function countUp(e) { const to = +e.dataset.up, t0 = performance.now(), f = t => { const p = Math.min(1, (t - t0) / 400); e.textContent = Math.round(to * (1 - (1 - p) ** 3)) + '%'; if (p < 1 && e.isConnected) requestAnimationFrame(f) }; requestAnimationFrame(f) }
-const unfilter = u => Object.assign(u, { q: '', s: 'Semua' }, 'c' in u ? { c: 'Semua' } : {})
+const unfilter = u => Object.assign(u, { q: '', s: 'Semua' }, 'c' in u ? { c: 'Semua' } : {}, 'u' in u ? { u: 'Semua' } : {})
 function go(i) { page = i; if (ui[i]) unfilter(ui[i]); history.replaceState(null, '', i ? '#' + slug(NAV[i][0]) : location.pathname); render(true); scrollTo(0, 0); $('#app').focus({ preventScroll: true }) }
 function target() { const w = d[0]?.[1]; return isDate(w) ? new Date(w + 'T' + (/^\d\d:\d\d$/.test(ex().jam || '') ? ex().jam : '00:00')).getTime() : 0 }
 function tick() {
@@ -335,7 +336,7 @@ function vendors() {
 }
 function guests() {
   const g = list(5), by = s => sum(g.filter(r => (r[2] || RSVP[0]) === s), r => r[1])
-  return head('Daftar Tamu', 'Undangan dan konfirmasi kehadiran', 5, 'Tambah tamu', 'user-plus') + `<div class="figs"><div><span>Total undangan</span><b>${g.length}</b></div><div><span>Estimasi hadir</span><b>${by('Hadir') + by('Belum menjawab')} orang</b></div><div><span>Sudah konfirmasi hadir</span><b class="ok">${by('Hadir')} orang</b></div><div><span>Belum menjawab</span><b>${by('Belum menjawab')} orang</b></div></div><div class="tools">${search(5, 'Cari tamu')}${pick(5, 's', ['Semua', ...RSVP], 'RSVP')}${pick(5, 'c', ['Semua', ...GROUPS], 'Kategori')}</div><div id="list"></div>`
+  return head('Daftar Tamu', 'Undangan dan konfirmasi kehadiran', 5, 'Tambah tamu', 'user-plus') + `<div class="figs"><div><span>Total undangan</span><b>${g.length}</b>${g.length ? `<span>${[...INVITE, UNSET].map(z => [g.filter(r => invite(r) === z).length, z.toLowerCase()]).filter(z => z[0] || z[1] !== UNSET.toLowerCase()).map(z => z.join(' ')).join(' · ')}</span>` : ''}</div><div><span>Estimasi hadir</span><b>${by('Hadir') + by('Belum menjawab')} orang</b></div><div><span>Sudah konfirmasi hadir</span><b class="ok">${by('Hadir')} orang</b></div><div><span>Belum menjawab</span><b>${by('Belum menjawab')} orang</b></div></div><div class="tools">${search(5, 'Cari tamu')}${pick(5, 's', ['Semua', ...RSVP], 'RSVP')}${pick(5, 'c', ['Semua', ...GROUPS], 'Kategori')}${pick(5, 'u', ['Semua', ...INVITE, UNSET], 'Undangan')}</div><div id="list"></div>`
 }
 function drawList() {
   const u = ui[page], el = $('#list'), none = `<div class="empty"><b>Tidak ada yang cocok</b>Coba kata kunci atau filter lain.<br><button class="btn" data-a="clear">Hapus filter</button></div>`
@@ -362,8 +363,8 @@ function drawList() {
   }
   if (page === 5) {
     if (!a.length) return el.innerHTML = empty('Belum ada tamu', 'Mulai dari keluarga terdekat, lalu teman.', 5, 'Tambah tamu')
-    a = a.filter(o => (u.s === 'Semua' || (o.r[2] || RSVP[0]) === u.s) && (u.c === 'Semua' || guestCat(o.r) === u.c) && has(u.q, o.r[0], o.r[3], guestCat(o.r)))
-    el.innerHTML = a.length ? `<ul class="rows">${a.map(({ r, i }) => { const s = r[2] || RSVP[0]; return `<li class="row"><button class="t" data-a="open" data-k="5" data-i="${i}"><strong>${esc(r[0])}</strong><span class="num">${[num(r[1]) + ' orang', guestCat(r), r[3] !== guestCat(r) && r[3]].filter(Boolean).map(esc).join(' · ')}</span></button><span class="tag ${{ Hadir: 'ok', 'Tidak hadir': 'bad' }[s] || ''}" style="display:block">${esc(s)}</span></li>` }).join('')}</ul>` : none
+    a = a.filter(o => (u.s === 'Semua' || (o.r[2] || RSVP[0]) === u.s) && (u.c === 'Semua' || guestCat(o.r) === u.c) && (u.u === 'Semua' || invite(o.r) === u.u) && has(u.q, o.r[0], o.r[3], guestCat(o.r)))
+    el.innerHTML = a.length ? `<ul class="rows">${a.map(({ r, i }) => { const s = r[2] || RSVP[0]; return `<li class="row guest"><button class="t" data-a="open" data-k="5" data-i="${i}"><strong>${esc(r[0])}</strong><span class="num">${[num(r[1]) + ' orang', guestCat(r), r[3] !== guestCat(r) && r[3]].filter(Boolean).map(esc).join(' · ')}</span></button><span class="tag ${{ Hadir: 'ok', 'Tidak hadir': 'bad' }[s] || ''}" style="display:block">${esc(s)}</span><div class="seg" role="group" aria-label="Undangan untuk ${esc(r[0])}">${INVITE.map(z => `<button data-a="invite" data-i="${i}" data-v="${z}" aria-pressed="${r[5] === z}">${z}</button>`).join('')}</div></li>` }).join('')}</ul>` : none
   }
 }
 function settings() {
@@ -388,7 +389,7 @@ const FORMS = {
   2: ['Agenda', () => [[0, 'Nama agenda', 'text', 0, 'required'], [1, 'Tanggal', 'date', 0, 'required'], [3, 'Jam', 'time'], [4, 'Jenis', 'select', ['Survei', 'Pertemuan vendor', 'Fitting', 'Keluarga', 'Acara', 'Lainnya'], 'w'], [2, 'Lokasi atau catatan', 'area']], 'kalender'],
   3: ['Pengeluaran', () => [[0, 'Nama pengeluaran', 'text', 0, 'required'], [4, 'Kategori', 'select', CATS], [5, 'Jatuh tempo', 'date'], [1, 'Biaya', 'rp', 0, 'required'], [2, 'Sudah dibayar', 'rp'], [6, 'Cara bayar bertahap', 'select', ['DP', 'Cicilan'], 'w', 'Status menjadi Lunas saat pembayaran sama dengan biaya.'], [3, 'Vendor atau catatan', 'area']], 'anggaran'],
   4: ['Vendor', () => [[0, 'Nama vendor', 'text', 0, 'required'], [1, 'Kategori', 'select', CATS], [3, 'Status kerja sama', 'select', VSTAT], [2, 'Nama kontak', 'text'], [7, 'WhatsApp', 'tel', 0, 'placeholder="08…"'], [5, 'Harga', 'rp'], [6, 'Sudah dibayar', 'rp'], [4, 'Catatan', 'area']], 'vendor'],
-  5: ['Tamu', () => [[0, 'Nama tamu', 'text', 0, 'required'], [1, 'Jumlah orang', 'int', 0, 'required'], [2, 'Konfirmasi', 'select', RSVP], [4, 'Kategori', 'select', GROUPS, 'w'], [3, 'Kontak atau keterangan', 'text', 0, 'w']], 'daftar tamu']
+  5: ['Tamu', () => [[0, 'Nama tamu', 'text', 0, 'required'], [1, 'Jumlah orang', 'int', 0, 'required'], [2, 'Konfirmasi', 'select', RSVP], [4, 'Kategori', 'select', GROUPS], [5, 'Undangan', 'select', ['', ...INVITE]], [3, 'Kontak atau keterangan', 'text', 0, 'w']], 'daftar tamu']
 }
 function sheet(title, fields, val, onSave, onDelete, extra) {
   box.innerHTML = `<form class="sheet" novalidate><div class="sec"><h2 id="boxTitle">${esc(title)}</h2><button type="button" class="ico" data-a="close" aria-label="Tutup">${ic('x')}</button></div><div class="grid">${fields.map(([k, l, t, o, attr = '', hint], n) => {
@@ -512,6 +513,12 @@ async function setSub(input) {
   const i = +input.dataset.i, n = +input.dataset.v, o = structuredClone(list(1)[i]), v = input.checked
   await quiet(m => { const same = r => r && r[0] === o[0] && r[1] === o[1], j = same(m[1][i]) ? i : m[1].findIndex(same), z = j < 0 ? null : subs(m[1][j]).find((q, p) => p === n && q[0] === o[9][n][0]) || subs(m[1][j]).find(q => q[0] === o[9][n][0]); if (!z) return false; z[1] = v }, 'checklist')
 }
+/* Menekan pilihan yang sudah aktif mengembalikannya ke belum ditentukan. */
+async function setInvite(e) {
+  const i = +e.dataset.i, o = structuredClone(list(5)[i]), v = o[5] === e.dataset.v ? '' : e.dataset.v
+  await quiet(n => { const same = r => r && r[0] === o[0] && r[1] === o[1] && r[3] === o[3], j = same(n[5][i]) ? i : n[5].findIndex(same); if (j < 0) return false; const r = n[5][j]; while (r.length < 5) r.push(''); r[5] = v }, 'daftar tamu')
+  $(`[data-a=invite][data-i="${i}"][data-v="${e.dataset.v}"]`)?.focus()
+}
 async function setDone(input) {
   const i = +input.dataset.i, o = structuredClone(list(1)[i]), v = input.checked
   input.closest('.row').classList.toggle('done', v)
@@ -526,7 +533,7 @@ function backup() {
 /* ---------- interaksi ---------- */
 const ACTS = {
   go: (e) => { if (box.open) box.close(); go(+e.dataset.v) }, add: e => entry(+e.dataset.k, -1, e.dataset.v || ''), open: e => entry(+e.dataset.k, +e.dataset.i),
-  close: () => box.close(), more, zoom, getFile, note: noteForm, me: meForm, road: e => roadForm(+e.dataset.v), backup,
+  close: () => box.close(), more, zoom, getFile, invite: setInvite, note: noteForm, me: meForm, road: e => roadForm(+e.dataset.v), backup,
   refresh: () => { if (box.open) box.close(); refresh(true) }, retry: () => open(),
   logout: async () => { await db.auth.signOut({ scope: 'local' }); location.replace(location.pathname) },
   theme: e => quiet(n => { n[6].tema = e.dataset.v }, 'tema'), unphoto: () => quiet(n => { delete n[6].foto }, 'foto', 'Foto dihapus.'),
